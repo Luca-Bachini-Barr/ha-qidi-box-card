@@ -166,11 +166,16 @@ const keyFor = (dict, value) => Object.keys(dict).find((k) => String(dict[k]).to
 // filament-0.4.json by hand, which the touchscreen and the Box accept but this card can't know.
 // `filaments:` takes, per vendor, [id, name, type, min, max] lists or
 // { id, name, type, min_temp, max_temp } objects.
+// Vendor and name are sent quoted in G-code, so entries that can't be are left out.
+// The db has no prototype, so a vendor called "constructor" or "__proto__" is just a vendor.
+const sendable = (text) => typeof text === "string" && text.trim() !== "" && !/['"\r\n]/.test(text);
+
 const buildDb = (extra, slotAttrs) => {
-  const db = Object.fromEntries(Object.entries(FILAMENT_DB).map(([v, list]) => [v, [...list]]));
+  const db = Object.create(null);
+  for (const [v, list] of Object.entries(FILAMENT_DB)) db[v] = [...list];
   const add = (vendor, f) => {
-    if (!vendor || !f[1]) return;
-    const list = (db[vendor] ||= []);
+    if (!sendable(vendor) || !sendable(f[1])) return;
+    const list = Object.hasOwn(db, vendor) ? db[vendor] : (db[vendor] = []);
     if (!list.some((x) => (f[0] && x[0] === f[0]) || x[1] === f[1])) list.push(f);
   };
   for (const [vendor, list] of Object.entries(extra || {})) {
@@ -186,8 +191,10 @@ const buildDb = (extra, slotAttrs) => {
   return db;
 };
 
-const findFilament = (db, id) => {
-  for (const [vendor, list] of Object.entries(db)) {
+// By id, in the given vendor's list first: the same id may be in more than one.
+const findFilament = (db, id, vendor) => {
+  const order = vendor && Object.hasOwn(db, vendor) ? [[vendor, db[vendor]], ...Object.entries(db)] : Object.entries(db);
+  for (const [vendor, list] of order) {
     const f = list.find((x) => x[0] === id);
     if (f) return { vendor, id: f[0], name: f[1] };
   }
@@ -197,9 +204,9 @@ const findFilament = (db, id) => {
 // A slot sensor's filament: by filament_id (the QIDI Box integration's sensors), else by vendor
 // and name (the Moonraker integration's Box Slot N Filament sensors carry no filament_id).
 const slotFilament = (db, s, a) => {
-  const byId = findFilament(db, a.filament_id);
+  const byId = findFilament(db, a.filament_id, a.vendor);
   if (byId) return byId;
-  const f = (db[a.vendor] || []).find((x) => x[1] === s?.state);
+  const f = (Object.hasOwn(db, a.vendor ?? "") ? db[a.vendor] : []).find((x) => x[1] === s?.state);
   return f ? { vendor: a.vendor, id: f[0], name: f[1] } : null;
 };
 
@@ -247,6 +254,11 @@ class QidiBoxCard extends HTMLElement {
     this._render();
   }
 
+  // The card's filament list, from its config and what the slots report now.
+  _buildDb() {
+    return buildDb(this._config.filaments, this._config.slots.map((_, i) => this._slotInfo(i)));
+  }
+
   _slotInfo(i) {
     const s = this._hass.states[this._config.slots[i]];
     const a = s?.attributes || {};
@@ -267,7 +279,7 @@ class QidiBoxCard extends HTMLElement {
     const labels = c.labels || c.slots.map((_, i) => `1${String.fromCharCode(65 + i)}`);
     const colors = c.colors || DEFAULT_COLORS;
     const sel = Math.min(this._selected, c.slots.length - 1);
-    const db = (this._db = buildDb(c.filaments, c.slots.map((_, i) => this._slotInfo(i))));
+    const db = this._buildDb();
 
     const slots = c.slots.map((id, i) => {
       const { s, a, empty, loaded } = this._slotInfo(i);
@@ -362,8 +374,8 @@ class QidiBoxCard extends HTMLElement {
       const vendorOpts = (vendor ? "" : `<option value="" selected>—</option>`) +
         Object.keys(db).map((v) => `<option value="${esc(v)}" ${v === vendor ? "selected" : ""}>${esc(v)}</option>`).join("");
       const filOpts = (fil ? "" : `<option value="" selected>${vendor ? "Choose filament…" : "—"}</option>`) +
-        (db[vendor] || []).map(([id, name, , lo, hi]) =>
-          `<option value="${esc(id)}" ${id === fil ? "selected" : ""}>${esc(name)} (${lo}–${hi} °C)</option>`).join("");
+        (Object.hasOwn(db, vendor) ? db[vendor] : []).map(([id, name, , lo, hi]) =>
+          `<option value="${esc(id)}" ${id === fil ? "selected" : ""}>${esc(name)} (${esc(lo)}–${esc(hi)} °C)</option>`).join("");
       // Any colour outside the palette: the Box stores and reports it exactly.
       const custom = /^#[0-9a-f]{6}$/i.test(a.color || "") && !cKey;
       const swatches = Object.entries(colors).map(([k, hex]) =>
@@ -476,8 +488,10 @@ class QidiBoxCard extends HTMLElement {
     const update = (vendor, fil, color) => {
       const hex = String(color || "#FAFAFA").replace("#", "").toUpperCase();
       this._draft = null;
-      // The touchscreen sends the filament's name (FILAMENT='PLA+'), not its id.
-      const name = findFilament(this._db, fil)?.name || fil;
+      // The touchscreen sends the filament's name (FILAMENT='PLA+'), not its id. The list is
+      // built again from the slots' current state, which may have changed since the render.
+      const name = findFilament(this._buildDb(), fil, vendor)?.name || fil;
+      if (!sendable(vendor) || !sendable(name)) return;
       this._send(`UPDATE_FILAMENT_INFORMATION SLOT=${sel} COLOR='${hex}' VENDOR='${vendor}' FILAMENT='${name}'`);
     };
     root.querySelectorAll("select[data-var]").forEach((el) => {
@@ -503,7 +517,7 @@ class QidiBoxCard extends HTMLElement {
       // vendor and filament are read again, as they may have changed while it was open.
       picker.addEventListener("change", () => {
         const info = this._slotInfo(sel);
-        const now = slotFilament(this._db, info.s, info.a);
+        const now = slotFilament(this._buildDb(), info.s, info.a);
         update(now?.vendor || this._ctl.vendor, now?.id || this._ctl.fil, picker.value);
         picker.blur();
       });

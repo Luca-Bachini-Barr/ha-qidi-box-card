@@ -35,11 +35,16 @@ nozzle: sensor.q2_extruder_temperature              # optional: nozzle temp whil
 nozzle_target: number.q2_extruder_target            # optional: target temp while heating
 device_id: <printer device id>                      # optional: enables the controls
 print_state: sensor.q2_current_print_state          # disables controls while printing
+color_names:                                        # optional: names for exact colours
+  "#68724D": Matte Dark Green
 filaments:                                          # optional: extra filaments for the dropdowns
   Test:                                             # vendor
     - [QFL90, PLA, PLA, 190, 240]                   # [id, name, type, min °C, max °C]
 ```
 Entity IDs depend on your printer's name and area. Leave out `device_id` for a display-only card.
+
+### Colour names
+Each slot's colour chip shows the colour's name, with the hex code on hover, and the slot editor shows both. The name comes from `color_names:` when it lists that exact colour (useful for your spools' own names, e.g. from FilaMan). Any other colour gets the nearest of about 40 common colour names, such as Olive Green or Sky Blue.
 
 ### Custom filaments
 The vendor and filament dropdowns list the printer's stock material database (`filament-0.4.json`). If you have added your own filaments to that file on the printer, the touchscreen and the Box accept them, but the card can't read the file. The card handles them in two ways:

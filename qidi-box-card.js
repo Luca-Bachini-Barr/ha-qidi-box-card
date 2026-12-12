@@ -18,6 +18,8 @@
 // nozzle_target: number.q2_extruder_target           # optional: shown while heating
 // filaments:                              # optional: extra filaments for the dropdowns, e.g. ones
 //   Test: [[QFL90, PLA, PLA, 190, 240]]   # added to the printer's filament-0.4.json by hand
+// color_names:                            # optional: names for exact colours, e.g. from FilaMan
+//   "#68724D": Matte Dark Green           # (other colours get the nearest common colour name)
 // colors                                  # optional override of the colour palette
 //                                         # (the last swatch picks any other colour)
 //
@@ -108,6 +110,42 @@ const DEFAULT_COLORS = {
   1: "#FAFAFA", 2: "#060606", 3: "#D9E3ED", 4: "#5CF30F", 5: "#63E492", 6: "#2850FF", 7: "#FE98FE", 8: "#DFD628",
   9: "#228332", 10: "#99DEFF", 11: "#1714B0", 12: "#CEC0FE", 13: "#CADE4B", 14: "#1353AB", 15: "#5EA9FD", 16: "#A878FF",
   17: "#FE717A", 18: "#FF362D", 19: "#E2DFCD", 20: "#898F9B", 21: "#6E3812", 22: "#CAC59F", 23: "#F28636", 24: "#B87F2B",
+};
+
+// Common colour names, for naming a slot's colour when `color_names:` doesn't have it.
+const COLOR_NAMES = {
+  "#000000": "Black", "#FFFFFF": "White", "#F5F0DC": "Cream", "#DFD1A7": "Beige", "#C0C0C0": "Light Grey",
+  "#8A8F96": "Grey", "#4A4D52": "Dark Grey", "#A6A9AA": "Silver", "#E4BD68": "Gold", "#847D48": "Bronze",
+  "#E00000": "Red", "#8B0000": "Dark Red", "#F45D6D": "Watermelon Red", "#FF8FB4": "Pink", "#E8AFCF": "Light Pink",
+  "#FF00FF": "Magenta", "#8344B0": "Purple", "#4B1F6F": "Dark Purple", "#AE96D4": "Lilac", "#B8ACD6": "Lavender",
+  "#0050FF": "Bright Blue", "#2F6EBA": "Blue", "#C08A3E": "Tan", "#1714B0": "Royal Blue", "#0C2340": "Navy", "#042F56": "Dark Blue", "#5EA9FD": "Sky Blue",
+  "#A3D8E1": "Ice Blue", "#00C8D8": "Cyan", "#008080": "Teal", "#2C9A2C": "Green", "#1E5631": "Dark Green",
+  "#68724D": "Olive Green", "#A6E22E": "Lime", "#98E5C1": "Mint", "#FFE000": "Yellow", "#FFC72C": "Amber",
+  "#FF8C00": "Orange", "#FF6A13": "Bright Orange", "#6E3812": "Brown", "#7D6556": "Dark Brown", "#B19870": "Wood",
+};
+
+const rgb = (hex) => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
+
+// A name for a colour: from `color_names:` when it lists the exact colour, else the
+// closest common colour (by "redmean" distance, which roughly follows how we see colour).
+const colorName = (hex, names) => {
+  const c = rgb(hex);
+  if (!c) return "";
+  const key = Object.keys(names || {}).find((k) => k.replace("#", "").toLowerCase() === hex.replace("#", "").toLowerCase());
+  if (key) return String(names[key]);
+  let best = "", bestD = Infinity;
+  for (const [h, name] of Object.entries(COLOR_NAMES)) {
+    const [r, g, b] = rgb(h);
+    const rm = (c[0] + r) / 2;
+    const d = (2 + rm / 256) * (c[0] - r) ** 2 + 4 * (c[1] - g) ** 2 + (2 + (255 - rm) / 256) * (c[2] - b) ** 2;
+    if (d < bestD) { bestD = d; best = name; }
+  }
+  return best;
 };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -236,12 +274,13 @@ class QidiBoxCard extends HTMLElement {
       const color = a.color || "#888";
       const name = empty ? "Empty" : s.state === "unavailable" || s.state === "unknown" ? "?" : s.state;
       const temps = !empty && a.min_temp && a.max_temp ? `${a.min_temp}–${a.max_temp} °C` : "";
+      const cname = colorName(a.color, c.color_names) || a.filament_type || "";
       return `<div class="slot${empty ? " empty" : ""}${loaded ? " loaded" : ""}${i === sel ? " selected" : ""}" data-slot="${i}">
         <div class="label">${esc(labels[i])}</div>
         ${spool(color, empty)}
         <div class="marker">${loaded ? "▲" : ""}</div>
         <div class="name">${esc(name)}</div>
-        <div class="meta">${empty ? "&nbsp;" : `<span class="chip" style="background:${esc(color)};color:${inkFor(color)}">${esc(a.filament_type || "")}</span>`}</div>
+        <div class="meta">${empty ? "&nbsp;" : `<span class="chip" title="${esc(String(color).toUpperCase())}" style="background:${esc(color)};color:${inkFor(color)}">${esc(cname)}</span>`}</div>
         <div class="meta">${esc(temps) || "&nbsp;"}</div>
       </div>`;
     }).join("");
@@ -341,6 +380,7 @@ class QidiBoxCard extends HTMLElement {
             <label class="row"><span>Vendor</span><select data-var="vendor" ${off}>${vendorOpts}</select></label>
             <label class="row"><span>Filament</span><select data-var="filament" ${off}>${filOpts}</select></label>
             <div class="row color"><span>Color</span><div class="swatches">${swatches}</div></div>
+            ${/^#[0-9a-f]{6}$/i.test(a.color || "") ? `<div class="row"><span></span><span class="cname">${esc(colorName(a.color, c.color_names))} · ${esc(a.color.toUpperCase())}</span></div>` : ""}
           </div>
         </div>`;
     }
@@ -366,7 +406,9 @@ class QidiBoxCard extends HTMLElement {
         .name { font-size: 13px; font-weight: 500; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
         .empty .name { color: var(--secondary-text-color); font-weight: 400; }
         .meta { font-size: 11px; color: var(--secondary-text-color); margin-top: 3px; white-space: nowrap; }
-        .chip { padding: 1px 6px; border-radius: 6px; font-weight: 600; font-size: 10px; border: 1px solid var(--divider-color); }
+        .chip { padding: 1px 6px; border-radius: 6px; font-weight: 600; font-size: 10px; border: 1px solid var(--divider-color);
+          display: inline-block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+        .cname { font-size: 12px; color: var(--secondary-text-color); }
         .footer { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
         .pill { font-size: 12px; font-weight: 600; letter-spacing: .03em; border: 1px solid var(--divider-color); border-radius: 8px;
                 padding: 3px 8px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }

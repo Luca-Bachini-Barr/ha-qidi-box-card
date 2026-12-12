@@ -35,8 +35,16 @@ nozzle: sensor.q2_extruder_temperature              # optional: nozzle temp whil
 nozzle_target: number.q2_extruder_target            # optional: target temp while heating
 device_id: <printer device id>                      # optional: enables the controls
 print_state: sensor.q2_current_print_state          # disables controls while printing
+filaments:                                          # optional: extra filaments for the dropdowns
+  Test:                                             # vendor
+    - [QFL90, PLA, PLA, 190, 240]                   # [id, name, type, min °C, max °C]
 ```
 Entity IDs depend on your printer's name and area. Leave out `device_id` for a display-only card.
+
+### Custom filaments
+The vendor and filament dropdowns list the printer's stock material database (`filament-0.4.json`). If you have added your own filaments to that file on the printer, the touchscreen and the Box accept them, but the card can't read the file. The card handles them in two ways:
+- **Automatically:** a filament a slot reports that isn't in the list (for example vendor `Test`, filament `PLA`) is added to the dropdowns, with the slot's type and temperature range.
+- **`filaments:` option:** lists extra filaments per vendor, so you can choose them before any slot uses them. Each entry is `[id, name, type, min °C, max °C]` or `{ id, name, type, min_temp, max_temp }`. The name is what is sent as `FILAMENT='<name>'`, so it must match the name in the printer's file (the part after the vendor, e.g. `PLA` for `"Test PLA"`).
 
 ## G-code sent by the controls
 The controls send the commands the Q2 touchscreen uses on firmware with the Box V2 `multi_color_controller` (`n` = 0-based slot as a bare integer, e.g. `SLOT=2`; `SLOT=slot2` is rejected with "unable to parse"), through `qidi_box.send_gcode`:
